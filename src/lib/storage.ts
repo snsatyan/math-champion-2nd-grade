@@ -4,6 +4,7 @@ import type {
   ExamProgress,
   MistakeEntry,
   MisconceptionProgress,
+  SessionCheckpoint,
   StudentProgress,
 } from '../data/types'
 
@@ -25,6 +26,7 @@ export function createEmptyProgress(studentName = 'Champion'): StudentProgress {
     exams: {},
     mistakes: [],
     misconceptions: [],
+    checkpoint: null,
     badges: [],
     muted: false,
     createdAt: now,
@@ -39,6 +41,7 @@ export function loadProgress(): StudentProgress {
     const parsed = JSON.parse(raw) as StudentProgress
     if (parsed.version !== 1) return createEmptyProgress()
     if (!Array.isArray(parsed.misconceptions)) parsed.misconceptions = []
+    if (parsed.checkpoint === undefined) parsed.checkpoint = null
     return parsed
   } catch {
     return createEmptyProgress()
@@ -67,6 +70,17 @@ export function resetProgress(): StudentProgress {
   const empty = createEmptyProgress()
   saveProgress(empty)
   return empty
+}
+
+export function setCheckpoint(
+  progress: StudentProgress,
+  checkpoint: SessionCheckpoint,
+): StudentProgress {
+  return { ...progress, checkpoint }
+}
+
+export function clearCheckpoint(progress: StudentProgress): StudentProgress {
+  return { ...progress, checkpoint: null }
 }
 
 export function dayKey(week: number, day: number): string {

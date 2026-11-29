@@ -4,6 +4,7 @@ import {
   Flame,
   Lock,
   Medal,
+  Play,
   Star,
   Trophy,
   Users,
@@ -21,9 +22,10 @@ interface Props {
   onOpenExam: (examNumber: 1 | 2 | 3 | 4) => void
   onOpenGym: () => void
   onOpenClinic: (misconceptionId?: string) => void
+  onContinue: () => void
 }
 
-export function HomeMap({ onOpenDay, onOpenExam, onOpenGym, onOpenClinic }: Props) {
+export function HomeMap({ onOpenDay, onOpenExam, onOpenGym, onOpenClinic, onContinue }: Props) {
   const { progress, toggleMute } = useProgress()
   const [parentOpen, setParentOpen] = useState(false)
   const days = useMemo(() => getAllDays(), [])
@@ -70,6 +72,24 @@ export function HomeMap({ onOpenDay, onOpenExam, onOpenGym, onOpenClinic }: Prop
           value={String(progress.badges.length)}
         />
       </section>
+
+      {progress.checkpoint ? (
+        <section className="card-panel mb-5 border-4 border-emerald-300 bg-emerald-50/80 p-4">
+          <p className="text-sm font-extrabold uppercase tracking-wide text-emerald-700">Saved spot</p>
+          <p className="mt-1 text-xl font-black text-slate-800">{progress.checkpoint.label}</p>
+          <button
+            type="button"
+            className="chunky-btn mt-3 inline-flex items-center gap-2 bg-emerald-500 px-6 text-white shadow-md"
+            onClick={() => {
+              playClick()
+              onContinue()
+            }}
+          >
+            <Play className="h-5 w-5 fill-white" />
+            Continue
+          </button>
+        </section>
+      ) : null}
 
       <div className="mb-5 flex flex-wrap gap-3">
         <button

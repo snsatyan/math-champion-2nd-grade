@@ -1,20 +1,21 @@
 import confetti from 'canvas-confetti'
 import { Brain, CheckCircle2, Lightbulb, Sparkles } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ChoiceButtons } from '../components/ChoiceButtons'
 import { Diagram } from '../components/Diagram'
 import { ReadAloudButton } from '../components/ReadAloudButton'
 import { Scratchpad } from '../components/Scratchpad'
 import { TopBar } from '../components/TopBar'
+import { useBookmarkMaybe } from '../context/BookmarkContext'
 import { useProgress } from '../context/ProgressContext'
 import {
   CLEARS_AFTER_STREAK,
   drillQuestionsFor,
   getMisconceptionDef,
 } from '../data/misconceptions'
-import type { Question } from '../data/types'
+import type { ClinicSessionBookmark, Question } from '../data/types'
 import { playClick, playCorrect, playFanfare, playIncorrect } from '../lib/audio'
-import { openMisconceptions, recordClinicAnswer } from '../lib/storage'
+import { clearCheckpoint, openMisconceptions, recordClinicAnswer } from '../lib/storage'
 
 interface Props {
   misconceptionId?: string
@@ -22,6 +23,7 @@ interface Props {
   onCleared?: (id: string) => void
   onHome: () => void
   embedded?: boolean
+  initialBookmark?: ClinicSessionBookmark
 }
 
 type Phase = 'pick' | 'reteach' | 'drill' | 'cleared'
@@ -31,21 +33,39 @@ export function MisconceptionClinic({
   onCleared,
   onHome,
   embedded,
+  initialBookmark,
 }: Props) {
   const { progress, updateProgress, toggleMute } = useProgress()
+  const bookmark = useBookmarkMaybe()
   const open = openMisconceptions(progress)
 
   const [activeId, setActiveId] = useState<string | null>(
-    initialId ?? open[0]?.id ?? null,
+    initialBookmark?.activeId ?? initialId ?? open[0]?.id ?? null,
   )
   const [phase, setPhase] = useState<Phase>(
-    initialId ? 'reteach' : 'pick',
+    initialBookmark?.phase ?? (initialId ? 'reteach' : 'pick'),
   )
-  const [step, setStep] = useState(0)
-  const [drillIndex, setDrillIndex] = useState(0)
+  const [step, setStep] = useState(initialBookmark?.step ?? 0)
+  const [drillIndex, setDrillIndex] = useState(initialBookmark?.drillIndex ?? 0)
   const [feedback, setFeedback] = useState<'none' | 'hint' | 'correct' | 'wrong'>('none')
   const [selected, setSelected] = useState<string | null>(null)
   const [pendingClear, setPendingClear] = useState(false)
+
+  useEffect(() => {
+    if (embedded || !bookmark) return
+    bookmark.registerSnapshot(() => {
+      if (phase === 'cleared') return null
+      return {
+        savedAt: new Date().toISOString(),
+        label: activeId
+          ? `Confusion Clinic · ${getMisconceptionDef(activeId).title}`
+          : 'Confusion Clinic',
+        screen: { name: 'clinic', misconceptionId: activeId ?? undefined },
+        clinic: { activeId, phase, step, drillIndex },
+      }
+    })
+    return () => bookmark.registerSnapshot(null)
+  }, [embedded, bookmark, activeId, phase, step, drillIndex])
 
   const def = activeId ? getMisconceptionDef(activeId) : null
   const drills = useMemo(
@@ -95,6 +115,9 @@ export function MisconceptionClinic({
         setPendingClear(true)
         window.setTimeout(() => {
           setPhase('cleared')
+          if (!embedded) {
+            updateProgress((p) => clearCheckpoint(p))
+          }
           playFanfare()
           void confetti({ particleCount: 120, spread: 70, origin: { y: 0.6 } })
           onCleared?.(activeId)
@@ -312,6 +335,7 @@ export function MisconceptionClinic({
         muted={progress.muted}
         onToggleMute={toggleMute}
         onBack={onHome}
+        showSave={phase !== 'cleared'}
       />
       {body}
     </div>

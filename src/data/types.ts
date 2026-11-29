@@ -138,6 +138,47 @@ export interface ExamProgress {
   answers: Record<string, { correct: boolean; choiceId: string }>
 }
 
+export type AppScreen =
+  | { name: 'home' }
+  | { name: 'day'; week: number; day: number; stage: 'coach' | 'practice' | 'summary' }
+  | { name: 'exam'; examNumber: 1 | 2 | 3 | 4 }
+  | { name: 'mistake-gym' }
+  | { name: 'clinic'; misconceptionId?: string }
+
+export interface DaySessionBookmark {
+  qIndex: number
+  attempts: number
+  feedback: 'none' | 'hint' | 'correct' | 'solved'
+  selected: string | null
+  results: Record<string, { correct: boolean; attempts: number; stars: number; tier: PointTier }>
+  clinicId: string | null
+}
+
+export interface ExamSessionBookmark {
+  index: number
+  answers: Record<string, { correct: boolean; choiceId: string }>
+  seconds: number
+  timerOn: boolean
+  done: boolean
+}
+
+export interface ClinicSessionBookmark {
+  activeId: string | null
+  phase: 'pick' | 'reteach' | 'drill' | 'cleared'
+  step: number
+  drillIndex: number
+}
+
+/** Kid-saved mid-activity resume point (stored in localStorage with progress). */
+export interface SessionCheckpoint {
+  savedAt: string
+  label: string
+  screen: AppScreen
+  day?: DaySessionBookmark
+  exam?: ExamSessionBookmark
+  clinic?: ClinicSessionBookmark
+}
+
 export interface StudentProgress {
   version: 1
   studentName: string
@@ -149,15 +190,10 @@ export interface StudentProgress {
   mistakes: MistakeEntry[]
   /** Open + cleared misconception tags for reteach loops. */
   misconceptions: MisconceptionProgress[]
+  /** Last place the kid tapped Save — used by Continue. */
+  checkpoint: SessionCheckpoint | null
   badges: string[]
   muted: boolean
   createdAt: string
   updatedAt: string
 }
-
-export type AppScreen =
-  | { name: 'home' }
-  | { name: 'day'; week: number; day: number; stage: 'coach' | 'practice' | 'summary' }
-  | { name: 'exam'; examNumber: 1 | 2 | 3 | 4 }
-  | { name: 'mistake-gym' }
-  | { name: 'clinic'; misconceptionId?: string }

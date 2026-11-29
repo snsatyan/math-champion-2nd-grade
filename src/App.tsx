@@ -1,22 +1,34 @@
 import { useMemo, useState } from 'react'
-import { ProgressProvider } from './context/ProgressContext'
+import { BookmarkProvider } from './context/BookmarkContext'
+import { ProgressProvider, useProgress } from './context/ProgressContext'
 import { getAllDays, getMockExam, getMockExams } from './data/curriculum'
-import type { AppScreen } from './data/types'
+import type { AppScreen, SessionCheckpoint } from './data/types'
+import { stopSpeaking } from './lib/speech'
 import { DaySession } from './views/DaySession'
 import { HomeMap } from './views/HomeMap'
 import { MisconceptionClinic } from './views/MisconceptionClinic'
 import { MistakeGym } from './views/MistakeGym'
 import { MockExamView } from './views/MockExamView'
-import { stopSpeaking } from './lib/speech'
 
 function AppShell() {
+  const { progress } = useProgress()
   const [screen, setScreen] = useState<AppScreen>({ name: 'home' })
+  const [resumePack, setResumePack] = useState<SessionCheckpoint | null>(null)
   const days = useMemo(() => getAllDays(), [])
   const exams = useMemo(() => getMockExams(), [])
 
   const goHome = () => {
     stopSpeaking()
+    setResumePack(null)
     setScreen({ name: 'home' })
+  }
+
+  const resumeFromCheckpoint = () => {
+    const cp = progress.checkpoint
+    if (!cp) return
+    stopSpeaking()
+    setResumePack(cp)
+    setScreen(cp.screen)
   }
 
   if (screen.name === 'day') {
@@ -28,12 +40,20 @@ function AppShell() {
         </div>
       )
     }
+    const dayBookmark =
+      resumePack?.screen.name === 'day' &&
+      resumePack.screen.week === screen.week &&
+      resumePack.screen.day === screen.day
+        ? resumePack.day
+        : undefined
     return (
       <DaySession
+        key={`w${screen.week}d${screen.day}-${dayBookmark ? 'resume' : 'fresh'}`}
         lesson={lesson}
         stage={screen.stage}
         onStage={(stage) => setScreen({ ...screen, stage })}
         onHome={goHome}
+        initialBookmark={dayBookmark}
       />
     )
   }
@@ -47,7 +67,18 @@ function AppShell() {
         </div>
       )
     }
-    return <MockExamView exam={exam} onHome={goHome} />
+    const examBookmark =
+      resumePack?.screen.name === 'exam' && resumePack.screen.examNumber === screen.examNumber
+        ? resumePack.exam
+        : undefined
+    return (
+      <MockExamView
+        key={`exam${screen.examNumber}-${examBookmark ? 'resume' : 'fresh'}`}
+        exam={exam}
+        onHome={goHome}
+        initialBookmark={examBookmark}
+      />
+    )
   }
 
   if (screen.name === 'mistake-gym') {
@@ -55,26 +86,41 @@ function AppShell() {
   }
 
   if (screen.name === 'clinic') {
+    const clinicBookmark =
+      resumePack?.screen.name === 'clinic' ? resumePack.clinic : undefined
     return (
       <MisconceptionClinic
+        key={`clinic-${clinicBookmark ? 'resume' : 'fresh'}`}
         misconceptionId={screen.misconceptionId}
         onHome={goHome}
+        initialBookmark={clinicBookmark}
       />
     )
   }
 
   return (
     <HomeMap
-      onOpenDay={(week, day) => setScreen({ name: 'day', week, day, stage: 'coach' })}
-      onOpenExam={(examNumber) => setScreen({ name: 'exam', examNumber })}
-      onOpenGym={() => setScreen({ name: 'mistake-gym' })}
-      onOpenClinic={(misconceptionId) =>
+      onOpenDay={(week, day) => {
+        setResumePack(null)
+        setScreen({ name: 'day', week, day, stage: 'coach' })
+      }}
+      onOpenExam={(examNumber) => {
+        setResumePack(null)
+        setScreen({ name: 'exam', examNumber })
+      }}
+      onOpenGym={() => {
+        setResumePack(null)
+        setScreen({ name: 'mistake-gym' })
+      }}
+      onOpenClinic={(misconceptionId) => {
+        setResumePack(null)
         setScreen(
           misconceptionId
             ? { name: 'clinic', misconceptionId }
             : { name: 'clinic' },
         )
-      }
+      }}
+      onContinue={resumeFromCheckpoint}
     />
   )
 }
@@ -82,7 +128,9 @@ function AppShell() {
 export default function App() {
   return (
     <ProgressProvider>
-      <AppShell />
+      <BookmarkProvider>
+        <AppShell />
+      </BookmarkProvider>
     </ProgressProvider>
   )
 }

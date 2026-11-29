@@ -6,24 +6,40 @@ import { Diagram } from '../components/Diagram'
 import { ReadAloudButton } from '../components/ReadAloudButton'
 import { Scratchpad } from '../components/Scratchpad'
 import { TopBar } from '../components/TopBar'
+import { useBookmark } from '../context/BookmarkContext'
 import { useProgress } from '../context/ProgressContext'
-import type { MockExam } from '../data/types'
+import type { ExamSessionBookmark, MockExam } from '../data/types'
 import { playClick, playCorrect, playFanfare, playIncorrect } from '../lib/audio'
-import { examKey, medalForExamScore, upsertExamProgress } from '../lib/storage'
+import { clearCheckpoint, examKey, medalForExamScore, upsertExamProgress } from '../lib/storage'
 
 interface Props {
   exam: MockExam
   onHome: () => void
+  initialBookmark?: ExamSessionBookmark
 }
 
-export function MockExamView({ exam, onHome }: Props) {
+export function MockExamView({ exam, onHome, initialBookmark }: Props) {
   const { progress, updateProgress, toggleMute } = useProgress()
-  const [index, setIndex] = useState(0)
-  const [answers, setAnswers] = useState<Record<string, { correct: boolean; choiceId: string }>>({})
+  const { registerSnapshot } = useBookmark()
+  const [index, setIndex] = useState(initialBookmark?.index ?? 0)
+  const [answers, setAnswers] = useState(initialBookmark?.answers ?? {})
   const [selected, setSelected] = useState<string | null>(null)
-  const [timerOn, setTimerOn] = useState(false)
-  const [seconds, setSeconds] = useState(0)
-  const [done, setDone] = useState(false)
+  const [timerOn, setTimerOn] = useState(initialBookmark?.timerOn ?? false)
+  const [seconds, setSeconds] = useState(initialBookmark?.seconds ?? 0)
+  const [done, setDone] = useState(initialBookmark?.done ?? false)
+
+  useEffect(() => {
+    registerSnapshot(() => {
+      if (done) return null
+      return {
+        savedAt: new Date().toISOString(),
+        label: `Exam ${exam.examNumber} · Question ${index + 1}/24`,
+        screen: { name: 'exam', examNumber: exam.examNumber },
+        exam: { index, answers, seconds, timerOn, done },
+      }
+    })
+    return () => registerSnapshot(null)
+  }, [registerSnapshot, exam.examNumber, index, answers, seconds, timerOn, done])
 
   const question = exam.questions[index]!
   const maxScore = useMemo(
@@ -68,8 +84,8 @@ export function MockExamView({ exam, onHome }: Props) {
         correctByTier[q.tier] += 1
       }
     }
-    updateProgress((p) =>
-      upsertExamProgress(p, examKey(exam.examNumber), {
+    updateProgress((p) => {
+      const withExam = upsertExamProgress(p, examKey(exam.examNumber), {
         completed: true,
         score,
         maxScore,
@@ -77,8 +93,9 @@ export function MockExamView({ exam, onHome }: Props) {
         timeSeconds: seconds,
         completedAt: new Date().toISOString(),
         answers: finalAnswers,
-      }),
-    )
+      })
+      return clearCheckpoint(withExam)
+    })
     setDone(true)
     playFanfare()
     void confetti({ particleCount: 160, spread: 80, origin: { y: 0.6 } })
@@ -124,6 +141,7 @@ export function MockExamView({ exam, onHome }: Props) {
         muted={progress.muted}
         onToggleMute={toggleMute}
         onBack={onHome}
+        showSave
         rightSlot={
           <button
             type="button"

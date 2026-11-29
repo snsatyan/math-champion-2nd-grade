@@ -1,17 +1,24 @@
 import confetti from 'canvas-confetti'
 import { Star, Trophy } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ChoiceButtons } from '../components/ChoiceButtons'
 import { CoachCorner } from '../components/CoachCorner'
 import { Diagram } from '../components/Diagram'
 import { ReadAloudButton } from '../components/ReadAloudButton'
 import { Scratchpad } from '../components/Scratchpad'
 import { TopBar } from '../components/TopBar'
+import { useBookmark } from '../context/BookmarkContext'
 import { useProgress } from '../context/ProgressContext'
 import { misconceptionForQuestion } from '../data/misconceptions'
-import type { DayLesson, Question } from '../data/types'
+import type { DayLesson, DaySessionBookmark, Question } from '../data/types'
 import { playCorrect, playFanfare, playIncorrect } from '../lib/audio'
-import { dayKey, logMistake, tagMisconception, upsertDayProgress } from '../lib/storage'
+import {
+  clearCheckpoint,
+  dayKey,
+  logMistake,
+  tagMisconception,
+  upsertDayProgress,
+} from '../lib/storage'
 import { MisconceptionClinic } from './MisconceptionClinic'
 
 interface Props {
@@ -19,18 +26,59 @@ interface Props {
   stage: 'coach' | 'practice' | 'summary'
   onStage: (stage: 'coach' | 'practice' | 'summary') => void
   onHome: () => void
+  initialBookmark?: DaySessionBookmark
 }
 
-export function DaySession({ lesson, stage, onStage, onHome }: Props) {
+export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: Props) {
   const { progress, updateProgress, toggleMute } = useProgress()
-  const [qIndex, setQIndex] = useState(0)
-  const [attempts, setAttempts] = useState(0)
-  const [feedback, setFeedback] = useState<'none' | 'hint' | 'correct' | 'solved'>('none')
-  const [selected, setSelected] = useState<string | null>(null)
-  const [results, setResults] = useState<
-    Record<string, { correct: boolean; attempts: number; stars: number; tier: 3 | 4 | 5 }>
-  >({})
-  const [clinicId, setClinicId] = useState<string | null>(null)
+  const { registerSnapshot } = useBookmark()
+  const [qIndex, setQIndex] = useState(initialBookmark?.qIndex ?? 0)
+  const [attempts, setAttempts] = useState(initialBookmark?.attempts ?? 0)
+  const [feedback, setFeedback] = useState(initialBookmark?.feedback ?? 'none')
+  const [selected, setSelected] = useState<string | null>(initialBookmark?.selected ?? null)
+  const [results, setResults] = useState(
+    initialBookmark?.results ??
+      ({} as Record<string, { correct: boolean; attempts: number; stars: number; tier: 3 | 4 | 5 }>),
+  )
+  const [clinicId, setClinicId] = useState<string | null>(initialBookmark?.clinicId ?? null)
+
+  useEffect(() => {
+    registerSnapshot(() => {
+      const stepLabel =
+        stage === 'coach'
+          ? 'Coach’s Corner'
+          : stage === 'summary'
+            ? 'Day Summary'
+            : clinicId
+              ? 'Confusion Clinic'
+              : `Question ${qIndex + 1}`
+      return {
+        savedAt: new Date().toISOString(),
+        label: `Week ${lesson.week} Day ${lesson.day} · ${stepLabel}`,
+        screen: { name: 'day', week: lesson.week, day: lesson.day, stage },
+        day: {
+          qIndex,
+          attempts,
+          feedback,
+          selected,
+          results,
+          clinicId,
+        },
+      }
+    })
+    return () => registerSnapshot(null)
+  }, [
+    registerSnapshot,
+    lesson.week,
+    lesson.day,
+    stage,
+    qIndex,
+    attempts,
+    feedback,
+    selected,
+    results,
+    clinicId,
+  ])
 
   const question = lesson.questions[qIndex]!
   const maxStars = useMemo(
@@ -46,16 +94,17 @@ export function DaySession({ lesson, stage, onStage, onHome }: Props) {
   const finishDay = (finalResults: typeof results) => {
     const starsEarned = Object.values(finalResults).reduce((s, r) => s + r.stars, 0)
     const correctCount = Object.values(finalResults).filter((r) => r.correct).length
-    updateProgress((p) =>
-      upsertDayProgress(p, dayKey(lesson.week, lesson.day), {
+    updateProgress((p) => {
+      const withDay = upsertDayProgress(p, dayKey(lesson.week, lesson.day), {
         completed: true,
         starsEarned,
         maxStars,
         accuracy: Math.round((correctCount / lesson.questions.length) * 100),
         answers: finalResults,
         completedAt: new Date().toISOString(),
-      }),
-    )
+      })
+      return clearCheckpoint(withDay)
+    })
     playFanfare()
     void confetti({ particleCount: 120, spread: 70, origin: { y: 0.65 } })
     onStage('summary')
@@ -153,6 +202,7 @@ export function DaySession({ lesson, stage, onStage, onHome }: Props) {
         muted={progress.muted}
         onToggleMute={toggleMute}
         onBack={onHome}
+        showSave={stage !== 'summary'}
         rightSlot={
           <div className="hidden items-center gap-1 rounded-2xl bg-amber-100 px-3 py-2 text-sm font-extrabold text-amber-800 sm:flex">
             <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
