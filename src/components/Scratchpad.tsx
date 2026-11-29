@@ -4,8 +4,8 @@ import { playClick } from '../lib/audio'
 
 const COLORS = ['#0f172a', '#e11d48', '#2563eb', '#059669', '#d97706']
 
-export function Scratchpad() {
-  const [open, setOpen] = useState(false)
+export function Scratchpad({ defaultOpen = false }: { defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
   const [color, setColor] = useState(COLORS[0]!)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const drawing = useRef(false)

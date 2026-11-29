@@ -4,6 +4,7 @@ import type { DayLesson } from '../data/types'
 import { playClick, playCorrect } from '../lib/audio'
 import { Diagram } from './Diagram'
 import { ReadAloudButton } from './ReadAloudButton'
+import { Scratchpad } from './Scratchpad'
 
 interface Props {
   lesson: DayLesson
@@ -34,6 +35,11 @@ export function CoachCorner({ lesson, onStartPractice }: Props) {
         <div className="mt-4">
           <Diagram config={coachCorner.diagram} />
         </div>
+        <p className="mt-3 rounded-2xl bg-sky-50 px-4 py-3 text-base font-extrabold text-sky-800">
+          Practice tip: Open the <span className="underline">Doodle Pad</span> below and circle the
+          buddy pairs with your finger or mouse!
+        </p>
+        <Scratchpad defaultOpen />
         <div className="mt-3">
           <ReadAloudButton
             text={`${coachCorner.strategyTitle}. ${coachCorner.kidFriendlyBlurb}. Secret trick: ${coachCorner.secretTrick}`}
