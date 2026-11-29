@@ -12,6 +12,23 @@ export function choice(id: Choice['id'], text: string): Choice {
   return { id, text }
 }
 
+function rotateAnswers(
+  id: string,
+  answers: [string, string, string, string, string],
+  correct: 0 | 1 | 2 | 3 | 4,
+): { answers: [string, string, string, string, string]; correct: 0 | 1 | 2 | 3 | 4 } {
+  const rot = [...id].reduce((s, c) => s + c.charCodeAt(0), 0) % 5
+  if (rot === 0) return { answers, correct }
+  const rotated = [...answers.slice(rot), ...answers.slice(0, rot)] as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ]
+  return { answers: rotated, correct: ((correct - rot + 5) % 5) as 0 | 1 | 2 | 3 | 4 }
+}
+
 export function q(opts: {
   id: string
   tier: PointTier
@@ -25,12 +42,13 @@ export function q(opts: {
   diagram?: DiagramConfig
 }): Question {
   const letters: Choice['id'][] = ['A', 'B', 'C', 'D', 'E']
+  const { answers, correct } = rotateAnswers(opts.id, opts.answers, opts.correct)
   return {
     id: opts.id,
     tier: opts.tier,
     prompt: opts.prompt,
-    choices: opts.answers.map((text, i) => choice(letters[i]!, text)),
-    correctId: letters[opts.correct]!,
+    choices: answers.map((text, i) => choice(letters[i]!, text)),
+    correctId: letters[correct]!,
     hint: opts.hint,
     explanation: opts.explanation,
     trapNote: opts.trapNote,
