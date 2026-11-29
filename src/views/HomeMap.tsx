@@ -1,4 +1,5 @@
 import {
+  Brain,
   Dumbbell,
   Flame,
   Lock,
@@ -12,22 +13,24 @@ import { TopBar } from '../components/TopBar'
 import { useProgress } from '../context/ProgressContext'
 import { getAllDays, getMockExams, WEEK_META } from '../data/curriculum'
 import { playClick } from '../lib/audio'
-import { dayKey, examKey } from '../lib/storage'
+import { dayKey, examKey, openMisconceptions } from '../lib/storage'
 import { ParentModal } from './ParentModal'
 
 interface Props {
   onOpenDay: (week: number, day: number) => void
   onOpenExam: (examNumber: 1 | 2 | 3 | 4) => void
   onOpenGym: () => void
+  onOpenClinic: (misconceptionId?: string) => void
 }
 
-export function HomeMap({ onOpenDay, onOpenExam, onOpenGym }: Props) {
+export function HomeMap({ onOpenDay, onOpenExam, onOpenGym, onOpenClinic }: Props) {
   const { progress, toggleMute } = useProgress()
   const [parentOpen, setParentOpen] = useState(false)
   const days = useMemo(() => getAllDays(), [])
   const exams = useMemo(() => getMockExams(), [])
 
   const openMistakes = progress.mistakes.filter((m) => !m.resolved).length
+  const openConfusions = openMisconceptions(progress).length
 
   return (
     <div className="mx-auto max-w-5xl px-3 pb-16 pt-3">
@@ -82,7 +85,18 @@ export function HomeMap({ onOpenDay, onOpenExam, onOpenGym }: Props) {
         </button>
         <button
           type="button"
-          className="chunky-btn inline-flex items-center gap-2 bg-violet-500 px-5 text-white shadow-md sm:hidden"
+          className="chunky-btn inline-flex items-center gap-2 bg-violet-500 px-5 text-white shadow-md"
+          onClick={() => {
+            playClick()
+            onOpenClinic()
+          }}
+        >
+          <Brain className="h-5 w-5" />
+          Confusion Clinic ({openConfusions})
+        </button>
+        <button
+          type="button"
+          className="chunky-btn inline-flex items-center gap-2 bg-indigo-500 px-5 text-white shadow-md sm:hidden"
           onClick={() => {
             playClick()
             setParentOpen(true)

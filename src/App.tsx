@@ -4,6 +4,7 @@ import { getAllDays, getMockExam, getMockExams } from './data/curriculum'
 import type { AppScreen } from './data/types'
 import { DaySession } from './views/DaySession'
 import { HomeMap } from './views/HomeMap'
+import { MisconceptionClinic } from './views/MisconceptionClinic'
 import { MistakeGym } from './views/MistakeGym'
 import { MockExamView } from './views/MockExamView'
 import { stopSpeaking } from './lib/speech'
@@ -53,11 +54,27 @@ function AppShell() {
     return <MistakeGym onHome={goHome} />
   }
 
+  if (screen.name === 'clinic') {
+    return (
+      <MisconceptionClinic
+        misconceptionId={screen.misconceptionId}
+        onHome={goHome}
+      />
+    )
+  }
+
   return (
     <HomeMap
       onOpenDay={(week, day) => setScreen({ name: 'day', week, day, stage: 'coach' })}
       onOpenExam={(examNumber) => setScreen({ name: 'exam', examNumber })}
       onOpenGym={() => setScreen({ name: 'mistake-gym' })}
+      onOpenClinic={(misconceptionId) =>
+        setScreen(
+          misconceptionId
+            ? { name: 'clinic', misconceptionId }
+            : { name: 'clinic' },
+        )
+      }
     />
   )
 }

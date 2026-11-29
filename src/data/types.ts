@@ -49,6 +49,8 @@ export interface Question {
   trapNote?: string
   diagram?: DiagramConfig
   topic: string
+  /** Optional explicit misconception tag; otherwise inferred from topic/trap. */
+  misconceptionId?: string
 }
 
 export interface WorkedStep {
@@ -99,8 +101,22 @@ export interface MistakeEntry {
   prompt: string
   topic: string
   tier: PointTier
+  misconceptionId?: string
   missedAt: string
   resolved: boolean
+}
+
+export interface MisconceptionProgress {
+  id: string
+  title: string
+  trap: string
+  topic: string
+  openedAt: string
+  clearedAt?: string
+  consecutiveCorrect: number
+  missCount: number
+  sourceQuestionIds: string[]
+  cleared: boolean
 }
 
 export interface DayProgress {
@@ -131,6 +147,8 @@ export interface StudentProgress {
   days: Record<string, DayProgress>
   exams: Record<string, ExamProgress>
   mistakes: MistakeEntry[]
+  /** Open + cleared misconception tags for reteach loops. */
+  misconceptions: MisconceptionProgress[]
   badges: string[]
   muted: boolean
   createdAt: string
@@ -142,3 +160,4 @@ export type AppScreen =
   | { name: 'day'; week: number; day: number; stage: 'coach' | 'practice' | 'summary' }
   | { name: 'exam'; examNumber: 1 | 2 | 3 | 4 }
   | { name: 'mistake-gym' }
+  | { name: 'clinic'; misconceptionId?: string }

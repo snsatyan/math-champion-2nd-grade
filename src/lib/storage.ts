@@ -1,7 +1,9 @@
+import { CLEARS_AFTER_STREAK, getMisconceptionDef } from '../data/misconceptions'
 import type {
   DayProgress,
   ExamProgress,
   MistakeEntry,
+  MisconceptionProgress,
   StudentProgress,
 } from '../data/types'
 
@@ -22,6 +24,7 @@ export function createEmptyProgress(studentName = 'Champion'): StudentProgress {
     days: {},
     exams: {},
     mistakes: [],
+    misconceptions: [],
     badges: [],
     muted: false,
     createdAt: now,
@@ -35,6 +38,7 @@ export function loadProgress(): StudentProgress {
     if (!raw) return createEmptyProgress()
     const parsed = JSON.parse(raw) as StudentProgress
     if (parsed.version !== 1) return createEmptyProgress()
+    if (!Array.isArray(parsed.misconceptions)) parsed.misconceptions = []
     return parsed
   } catch {
     return createEmptyProgress()
@@ -151,6 +155,90 @@ export function resolveMistake(
   }
 }
 
+export function openMisconceptions(progress: StudentProgress): MisconceptionProgress[] {
+  return (progress.misconceptions ?? []).filter((m) => !m.cleared)
+}
+
+export function tagMisconception(
+  progress: StudentProgress,
+  opts: { misconceptionId: string; topic: string; questionId: string },
+): StudentProgress {
+  const def = getMisconceptionDef(opts.misconceptionId)
+  const list = progress.misconceptions ?? []
+  const existing = list.find((m) => m.id === opts.misconceptionId && !m.cleared)
+  if (existing) {
+    return {
+      ...progress,
+      misconceptions: list.map((m) =>
+        m.id === opts.misconceptionId && !m.cleared
+          ? {
+              ...m,
+              missCount: m.missCount + 1,
+              consecutiveCorrect: 0,
+              sourceQuestionIds: m.sourceQuestionIds.includes(opts.questionId)
+                ? m.sourceQuestionIds
+                : [...m.sourceQuestionIds, opts.questionId],
+            }
+          : m,
+      ),
+    }
+  }
+  const entry: MisconceptionProgress = {
+    id: opts.misconceptionId,
+    title: def.title,
+    trap: def.trap,
+    topic: opts.topic,
+    openedAt: new Date().toISOString(),
+    consecutiveCorrect: 0,
+    missCount: 1,
+    sourceQuestionIds: [opts.questionId],
+    cleared: false,
+  }
+  return { ...progress, misconceptions: [entry, ...list] }
+}
+
+/** Record a clinic answer; clears after CLEARS_AFTER_STREAK consecutive corrects. */
+export function recordClinicAnswer(
+  progress: StudentProgress,
+  misconceptionId: string,
+  correct: boolean,
+): { progress: StudentProgress; cleared: boolean; streak: number; needed: number } {
+  const list = progress.misconceptions ?? []
+  let cleared = false
+  let streak = 0
+  const nextList = list.map((m) => {
+    if (m.id !== misconceptionId || m.cleared) return m
+    if (correct) {
+      streak = m.consecutiveCorrect + 1
+      if (streak >= CLEARS_AFTER_STREAK) {
+        cleared = true
+        return {
+          ...m,
+          consecutiveCorrect: streak,
+          cleared: true,
+          clearedAt: new Date().toISOString(),
+        }
+      }
+      return { ...m, consecutiveCorrect: streak }
+    }
+    streak = 0
+    return {
+      ...m,
+      consecutiveCorrect: 0,
+      missCount: m.missCount + 1,
+    }
+  })
+  const withBadges = awardBadges({ ...progress, misconceptions: nextList })
+  return {
+    progress: withBadges,
+    cleared,
+    streak: cleared
+      ? CLEARS_AFTER_STREAK
+      : (nextList.find((m) => m.id === misconceptionId && !m.cleared)?.consecutiveCorrect ?? streak),
+    needed: CLEARS_AFTER_STREAK,
+  }
+}
+
 function awardBadges(progress: StudentProgress): StudentProgress {
   const badges = new Set(progress.badges)
   const completedDays = Object.values(progress.days).filter((d) => d.completed).length
@@ -165,6 +253,10 @@ function awardBadges(progress: StudentProgress): StudentProgress {
   if (completedExams >= 1) badges.add('mock-rookie')
   if (completedExams >= 4) badges.add('exam-champion')
   if (progress.mistakes.some((m) => m.resolved)) badges.add('mistake-fixer')
+  if ((progress.misconceptions ?? []).some((m) => m.cleared)) badges.add('confusion-cleared')
+  if ((progress.misconceptions ?? []).filter((m) => m.cleared).length >= 5) {
+    badges.add('misconception-hunter')
+  }
 
   return { ...progress, badges: [...badges] }
 }

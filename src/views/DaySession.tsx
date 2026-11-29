@@ -8,9 +8,11 @@ import { ReadAloudButton } from '../components/ReadAloudButton'
 import { Scratchpad } from '../components/Scratchpad'
 import { TopBar } from '../components/TopBar'
 import { useProgress } from '../context/ProgressContext'
+import { misconceptionForQuestion } from '../data/misconceptions'
 import type { DayLesson, Question } from '../data/types'
 import { playCorrect, playFanfare, playIncorrect } from '../lib/audio'
-import { dayKey, logMistake, upsertDayProgress } from '../lib/storage'
+import { dayKey, logMistake, tagMisconception, upsertDayProgress } from '../lib/storage'
+import { MisconceptionClinic } from './MisconceptionClinic'
 
 interface Props {
   lesson: DayLesson
@@ -28,6 +30,7 @@ export function DaySession({ lesson, stage, onStage, onHome }: Props) {
   const [results, setResults] = useState<
     Record<string, { correct: boolean; attempts: number; stars: number; tier: 3 | 4 | 5 }>
   >({})
+  const [clinicId, setClinicId] = useState<string | null>(null)
 
   const question = lesson.questions[qIndex]!
   const maxStars = useMemo(
@@ -59,7 +62,7 @@ export function DaySession({ lesson, stage, onStage, onHome }: Props) {
   }
 
   const handleAnswer = (choiceId: Question['correctId']) => {
-    if (feedback === 'correct' || feedback === 'solved') return
+    if (feedback === 'correct' || feedback === 'solved' || clinicId) return
     setSelected(choiceId)
     const nextAttempts = attempts + 1
 
@@ -87,16 +90,43 @@ export function DaySession({ lesson, stage, onStage, onHome }: Props) {
     setResults(nextResults)
     setAttempts(2)
     setFeedback('solved')
-    updateProgress((p) =>
-      logMistake(p, {
+
+    const misconception = misconceptionForQuestion(question)
+    updateProgress((p) => {
+      let next = logMistake(p, {
         questionId: question.id,
         week: lesson.week,
         day: lesson.day,
         prompt: question.prompt,
         topic: question.topic,
         tier: question.tier,
-      }),
-    )
+        misconceptionId: misconception.id,
+      })
+      next = tagMisconception(next, {
+        misconceptionId: misconception.id,
+        topic: question.topic,
+        questionId: question.id,
+      })
+      return next
+    })
+  }
+
+  const enterClinic = () => {
+    const misconception = misconceptionForQuestion(question)
+    setClinicId(misconception.id)
+  }
+
+  const resumeAfterClinic = () => {
+    setClinicId(null)
+    // Continue day after clearing the tagged trap
+    if (qIndex >= lesson.questions.length - 1) {
+      finishDay(results)
+      return
+    }
+    setQIndex((i) => i + 1)
+    setAttempts(0)
+    setFeedback('none')
+    setSelected(null)
   }
 
   const goNext = () => {
@@ -115,7 +145,11 @@ export function DaySession({ lesson, stage, onStage, onHome }: Props) {
   return (
     <div className="mx-auto max-w-3xl px-3 pb-10 pt-3">
       <TopBar
-        title={`Week ${lesson.week} · Day ${lesson.day}`}
+        title={
+          clinicId
+            ? 'Confusion Clinic'
+            : `Week ${lesson.week} · Day ${lesson.day}`
+        }
         muted={progress.muted}
         onToggleMute={toggleMute}
         onBack={onHome}
@@ -127,11 +161,22 @@ export function DaySession({ lesson, stage, onStage, onHome }: Props) {
         }
       />
 
-      {stage === 'coach' ? (
+      {clinicId ? (
+        <MisconceptionClinic
+          misconceptionId={clinicId}
+          embedded
+          onHome={onHome}
+          onCleared={() => {
+            window.setTimeout(resumeAfterClinic, 900)
+          }}
+        />
+      ) : null}
+
+      {!clinicId && stage === 'coach' ? (
         <CoachCorner lesson={lesson} onStartPractice={() => onStage('practice')} />
       ) : null}
 
-      {stage === 'practice' ? (
+      {!clinicId && stage === 'practice' ? (
         <div className="animate-pop space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             {lesson.questions.map((q, i) => (
@@ -151,7 +196,7 @@ export function DaySession({ lesson, stage, onStage, onHome }: Props) {
           </div>
 
           <section className="card-panel p-5">
-            <div className="mb-2 inline-flex rounded-full bg-coral/20 bg-rose-100 px-3 py-1 text-sm font-extrabold text-rose-700">
+            <div className="mb-2 inline-flex rounded-full bg-rose-100 px-3 py-1 text-sm font-extrabold text-rose-700">
               {question.tier}-Point Tier
               {qIndex === 4 ? ' · Boss Puzzle' : qIndex < 2 ? ' · Warm-Up' : ' · Strategy'}
             </div>
@@ -198,19 +243,24 @@ export function DaySession({ lesson, stage, onStage, onHome }: Props) {
           ) : null}
 
           {feedback === 'solved' ? (
-            <div className="animate-pop rounded-3xl bg-sky-100 p-4">
-              <p className="text-xl font-black text-sky-900">Let's learn the winning way</p>
-              <p className="mt-2 text-base font-bold text-sky-900">{question.explanation}</p>
-              <p className="mt-2 text-sm font-bold text-sky-700">Saved to Mistake Gym for later practice.</p>
-              <button type="button" className="chunky-btn mt-3 bg-sky-500 px-5 text-white" onClick={goNext}>
-                {qIndex >= lesson.questions.length - 1 ? 'See Day Summary' : 'Next Question'}
+            <div className="animate-pop rounded-3xl bg-violet-100 p-4">
+              <p className="text-xl font-black text-violet-900">Trap tagged — let&apos;s clear it</p>
+              <p className="mt-2 text-base font-bold text-violet-900">
+                Misconception: <span className="underline">{misconceptionForQuestion(question).title}</span>
+              </p>
+              <p className="mt-2 text-base font-bold text-slate-800">{question.explanation}</p>
+              <p className="mt-2 text-sm font-bold text-violet-800">
+                Confusion Clinic will reteach this trick, then drill until you get {2} correct in a row.
+              </p>
+              <button type="button" className="chunky-btn mt-3 bg-violet-500 px-5 text-white" onClick={enterClinic}>
+                Open Confusion Clinic
               </button>
             </div>
           ) : null}
         </div>
       ) : null}
 
-      {stage === 'summary' ? (
+      {!clinicId && stage === 'summary' ? (
         <div className="animate-pop card-panel p-6 text-center">
           <Trophy className="mx-auto h-16 w-16 text-amber-500" />
           <h2 className="mt-3 text-3xl font-black text-slate-800">Day Complete!</h2>

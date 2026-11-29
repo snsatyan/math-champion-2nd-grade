@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { useProgress } from '../context/ProgressContext'
 import { getQuestionTopicMap } from '../data/curriculum'
 import { playClick } from '../lib/audio'
-import { tierAccuracy, weakestTopics } from '../lib/storage'
+import { openMisconceptions, tierAccuracy, weakestTopics } from '../lib/storage'
 
 interface Props {
   onClose: () => void
@@ -23,6 +23,8 @@ export function ParentModal({ onClose }: Props) {
     () => weakestTopics(progress, getQuestionTopicMap()),
     [progress],
   )
+  const confusions = useMemo(() => openMisconceptions(progress), [progress])
+  const clearedCount = (progress.misconceptions ?? []).filter((m) => m.cleared).length
 
   const tryUnlock = () => {
     playClick()
@@ -98,6 +100,23 @@ export function ParentModal({ onClose }: Props) {
                 <ul className="mt-2 list-disc space-y-1 pl-5 font-bold text-slate-800">
                   {weak.map((t) => (
                     <li key={t}>{t}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="rounded-2xl bg-violet-50 p-4">
+              <p className="text-sm font-extrabold uppercase text-violet-700">
+                Misconceptions · {confusions.length} open · {clearedCount} cleared
+              </p>
+              {confusions.length === 0 ? (
+                <p className="mt-2 font-bold text-slate-600">No open confusion tags right now.</p>
+              ) : (
+                <ul className="mt-2 list-disc space-y-1 pl-5 font-bold text-slate-800">
+                  {confusions.map((m) => (
+                    <li key={m.id}>
+                      {m.title} — streak {m.consecutiveCorrect}/2 (misses: {m.missCount})
+                    </li>
                   ))}
                 </ul>
               )}

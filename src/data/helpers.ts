@@ -40,6 +40,7 @@ export function q(opts: {
   topic: string
   trapNote?: string
   diagram?: DiagramConfig
+  misconceptionId?: string
 }): Question {
   const letters: Choice['id'][] = ['A', 'B', 'C', 'D', 'E']
   const { answers, correct } = rotateAnswers(opts.id, opts.answers, opts.correct)
@@ -54,6 +55,7 @@ export function q(opts: {
     trapNote: opts.trapNote,
     diagram: opts.diagram,
     topic: opts.topic,
+    misconceptionId: opts.misconceptionId,
   }
 }
 
