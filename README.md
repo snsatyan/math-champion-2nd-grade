@@ -41,10 +41,9 @@ npm run preview
    - **Build output directory:** `dist`
 4. Deploy.
 
-SPA routing is already configured via:
-
-- `public/_redirects` → `/* /index.html 200`
-- `wrangler.jsonc` → `"not_found_handling": "single-page-application"`
+SPA routing is configured in `wrangler.jsonc` via
+`"not_found_handling": "single-page-application"` (do not add a catch-all
+`_redirects` rule — Cloudflare rejects it as an infinite loop with that setting).
 
 ### Optional: deploy with Wrangler
 
