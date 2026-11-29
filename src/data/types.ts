@@ -1,0 +1,144 @@
+export type PointTier = 3 | 4 | 5
+
+export type DiagramKind =
+  | 'number-line'
+  | 'balance-scale'
+  | 'venn'
+  | 'grid'
+  | 'paper-fold'
+  | 'cube-stack'
+  | 'cycle-beads'
+  | 'shapes-overlap'
+  | 'clock'
+  | 'coins'
+  | 'calendar'
+  | 'queue'
+  | 'magic-square'
+  | 'path-grid'
+  | 'pairing'
+  | 'place-value'
+  | 'reverse-machine'
+  | 'staircase'
+  | 'dice'
+  | 'none'
+
+export interface DiagramConfig {
+  kind: DiagramKind
+  labels?: string[]
+  values?: number[]
+  highlight?: number[]
+  rows?: number
+  cols?: number
+  caption?: string
+  extra?: Record<string, string | number | boolean | number[] | string[]>
+}
+
+export interface Choice {
+  id: 'A' | 'B' | 'C' | 'D' | 'E'
+  text: string
+}
+
+export interface Question {
+  id: string
+  tier: PointTier
+  prompt: string
+  choices: Choice[]
+  correctId: Choice['id']
+  hint: string
+  explanation: string
+  trapNote?: string
+  diagram?: DiagramConfig
+  topic: string
+}
+
+export interface WorkedStep {
+  title: string
+  body: string
+  diagram?: DiagramConfig
+}
+
+export interface DayLesson {
+  week: number
+  day: number
+  id: string
+  title: string
+  topic: string
+  phase: 1 | 2 | 3
+  coachCorner: {
+    strategyTitle: string
+    kidFriendlyBlurb: string
+    secretTrick: string
+    diagram: DiagramConfig
+  }
+  workedExample: {
+    prompt: string
+    steps: WorkedStep[]
+    revealTrick: string
+  }
+  questions: [Question, Question, Question, Question, Question]
+}
+
+export interface MockExamQuestion extends Question {
+  examNumber: 1 | 2 | 3 | 4
+  number: number
+}
+
+export interface MockExam {
+  id: string
+  examNumber: 1 | 2 | 3 | 4
+  title: string
+  description: string
+  questions: MockExamQuestion[]
+}
+
+export interface MistakeEntry {
+  questionId: string
+  week?: number
+  day?: number
+  examNumber?: number
+  prompt: string
+  topic: string
+  tier: PointTier
+  missedAt: string
+  resolved: boolean
+}
+
+export interface DayProgress {
+  completed: boolean
+  starsEarned: number
+  maxStars: number
+  accuracy: number
+  answers: Record<string, { correct: boolean; attempts: number; stars: number; tier: PointTier }>
+  completedAt?: string
+}
+
+export interface ExamProgress {
+  completed: boolean
+  score: number
+  maxScore: number
+  correctByTier: { 3: number; 4: number; 5: number }
+  timeSeconds?: number
+  completedAt?: string
+  answers: Record<string, { correct: boolean; choiceId: string }>
+}
+
+export interface StudentProgress {
+  version: 1
+  studentName: string
+  totalStars: number
+  streak: number
+  lastPlayedDate: string | null
+  days: Record<string, DayProgress>
+  exams: Record<string, ExamProgress>
+  mistakes: MistakeEntry[]
+  badges: string[]
+  muted: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export type AppScreen =
+  | { name: 'home' }
+  | { name: 'day'; week: number; day: number; stage: 'coach' | 'practice' | 'summary' }
+  | { name: 'exam'; examNumber: 1 | 2 | 3 | 4 }
+  | { name: 'mistake-gym' }

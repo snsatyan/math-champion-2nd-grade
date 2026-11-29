@@ -1,0 +1,8 @@
+{
+  "name": "math-champion-2nd-grade",
+  "compatibility_date": "2025-11-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}
