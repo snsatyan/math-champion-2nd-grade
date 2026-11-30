@@ -1,5 +1,5 @@
 import confetti from 'canvas-confetti'
-import { Star, Trophy } from 'lucide-react'
+import { RefreshCw, Star, Trophy } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { ChoiceButtons } from '../components/ChoiceButtons'
 import { CoachCorner } from '../components/CoachCorner'
@@ -11,7 +11,12 @@ import { useBookmark } from '../context/BookmarkContext'
 import { useProgress } from '../context/ProgressContext'
 import { misconceptionForQuestion } from '../data/misconceptions'
 import type { DayLesson, DaySessionBookmark, Question } from '../data/types'
-import { playCorrect, playFanfare, playIncorrect } from '../lib/audio'
+import { playClick, playCorrect, playFanfare, playIncorrect } from '../lib/audio'
+import {
+  buildRetakeQuestions,
+  RETAKE_THRESHOLD,
+  scorePercent,
+} from '../lib/retake'
 import {
   clearCheckpoint,
   dayKey,
@@ -41,6 +46,10 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
       ({} as Record<string, { correct: boolean; attempts: number; stars: number; tier: 3 | 4 | 5 }>),
   )
   const [clinicId, setClinicId] = useState<string | null>(initialBookmark?.clinicId ?? null)
+  const [activeQuestions, setActiveQuestions] = useState<Question[]>(() => [...lesson.questions])
+  const [retakeRound, setRetakeRound] = useState(0)
+  const [usedIds, setUsedIds] = useState<string[]>(() => lesson.questions.map((q) => q.id))
+  const [summaryAccuracy, setSummaryAccuracy] = useState(100)
 
   useEffect(() => {
     registerSnapshot(() => {
@@ -54,7 +63,7 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
               : `Question ${qIndex + 1}`
       return {
         savedAt: new Date().toISOString(),
-        label: `Week ${lesson.week} Day ${lesson.day} · ${stepLabel}`,
+        label: `Week ${lesson.week} Day ${lesson.day} · ${stepLabel}${retakeRound ? ` · Retake ${retakeRound}` : ''}`,
         screen: { name: 'day', week: lesson.week, day: lesson.day, stage },
         day: {
           qIndex,
@@ -78,12 +87,13 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
     selected,
     results,
     clinicId,
+    retakeRound,
   ])
 
-  const question = lesson.questions[qIndex]!
+  const question = activeQuestions[qIndex]!
   const maxStars = useMemo(
-    () => lesson.questions.reduce((s, q) => s + q.tier, 0),
-    [lesson.questions],
+    () => activeQuestions.reduce((s, q) => s + q.tier, 0),
+    [activeQuestions],
   )
 
   const awardStars = (q: Question, attemptCount: number) => {
@@ -94,12 +104,15 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
   const finishDay = (finalResults: typeof results) => {
     const starsEarned = Object.values(finalResults).reduce((s, r) => s + r.stars, 0)
     const correctCount = Object.values(finalResults).filter((r) => r.correct).length
+    const accuracy = Math.round((correctCount / activeQuestions.length) * 100)
+    const pct = scorePercent(starsEarned, maxStars)
+    setSummaryAccuracy(pct)
     updateProgress((p) => {
       const withDay = upsertDayProgress(p, dayKey(lesson.week, lesson.day), {
         completed: true,
         starsEarned,
         maxStars,
-        accuracy: Math.round((correctCount / lesson.questions.length) * 100),
+        accuracy,
         answers: finalResults,
         completedAt: new Date().toISOString(),
       })
@@ -108,6 +121,22 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
     playFanfare()
     void confetti({ particleCount: 120, spread: 70, origin: { y: 0.65 } })
     onStage('summary')
+  }
+
+  const startRetake = () => {
+    playClick()
+    const nextRound = retakeRound + 1
+    const fresh = buildRetakeQuestions(lesson, usedIds, nextRound)
+    setUsedIds((prev) => [...prev, ...fresh.map((q) => q.id.split('__r')[0]!)])
+    setActiveQuestions(fresh)
+    setRetakeRound(nextRound)
+    setQIndex(0)
+    setAttempts(0)
+    setFeedback('none')
+    setSelected(null)
+    setResults({})
+    setClinicId(null)
+    onStage('practice')
   }
 
   const handleAnswer = (choiceId: Question['correctId']) => {
@@ -167,8 +196,7 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
 
   const resumeAfterClinic = () => {
     setClinicId(null)
-    // Continue day after clearing the tagged trap
-    if (qIndex >= lesson.questions.length - 1) {
+    if (qIndex >= activeQuestions.length - 1) {
       finishDay(results)
       return
     }
@@ -179,7 +207,7 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
   }
 
   const goNext = () => {
-    if (qIndex >= lesson.questions.length - 1) {
+    if (qIndex >= activeQuestions.length - 1) {
       finishDay(results)
       return
     }
@@ -190,6 +218,7 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
   }
 
   const starsEarned = Object.values(results).reduce((s, r) => s + r.stars, 0)
+  const needsRetake = summaryAccuracy < RETAKE_THRESHOLD
 
   return (
     <div className="mx-auto max-w-3xl px-3 pb-10 pt-3">
@@ -197,7 +226,7 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
         title={
           clinicId
             ? 'Confusion Clinic'
-            : `Week ${lesson.week} · Day ${lesson.day}`
+            : `Week ${lesson.week} · Day ${lesson.day}${retakeRound ? ` · Retake ${retakeRound}` : ''}`
         }
         muted={progress.muted}
         onToggleMute={toggleMute}
@@ -228,8 +257,13 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
 
       {!clinicId && stage === 'practice' ? (
         <div className="animate-pop space-y-4">
+          {retakeRound > 0 ? (
+            <div className="rounded-3xl bg-amber-100 px-4 py-3 text-base font-extrabold text-amber-900">
+              Retake #{retakeRound}: new questions on the same concept — aim for {RETAKE_THRESHOLD}%+!
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
-            {lesson.questions.map((q, i) => (
+            {activeQuestions.map((q, i) => (
               <div
                 key={q.id}
                 className={`rounded-full px-3 py-1 text-sm font-extrabold ${
@@ -287,7 +321,7 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
               </p>
               <p className="mt-2 text-base font-bold text-emerald-900">{question.explanation}</p>
               <button type="button" className="chunky-btn mt-3 bg-emerald-500 px-5 text-white" onClick={goNext}>
-                {qIndex >= lesson.questions.length - 1 ? 'See Day Summary' : 'Next Question'}
+                {qIndex >= activeQuestions.length - 1 ? 'See Day Summary' : 'Next Question'}
               </button>
             </div>
           ) : null}
@@ -313,11 +347,34 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
       {!clinicId && stage === 'summary' ? (
         <div className="animate-pop card-panel p-6 text-center">
           <Trophy className="mx-auto h-16 w-16 text-amber-500" />
-          <h2 className="mt-3 text-3xl font-black text-slate-800">Day Complete!</h2>
+          <h2 className="mt-3 text-3xl font-black text-slate-800">
+            {needsRetake ? 'Almost there!' : 'Day Complete!'}
+          </h2>
           <p className="mt-2 text-lg font-bold text-slate-600">{lesson.title}</p>
           <p className="mt-4 text-4xl font-black text-amber-500">
             {Math.round(starsEarned)} / {maxStars} ★
           </p>
+          <p className="mt-2 text-xl font-extrabold text-slate-700">Score {summaryAccuracy}%</p>
+
+          {needsRetake ? (
+            <div className="mt-4 rounded-3xl bg-amber-50 p-4 text-left">
+              <p className="text-base font-extrabold text-amber-900">
+                Champions aim for {RETAKE_THRESHOLD}%+. Let&apos;s try this concept again with a brand-new
+                set of questions.
+              </p>
+              <button
+                type="button"
+                className="chunky-btn mt-4 inline-flex w-full items-center justify-center gap-2 bg-amber-500 px-5 text-white"
+                onClick={startRetake}
+              >
+                <RefreshCw className="h-5 w-5" />
+                Retake with New Questions
+              </button>
+            </div>
+          ) : (
+            <p className="mt-3 font-bold text-emerald-700">Great mastery on this concept!</p>
+          )}
+
           <button type="button" className="chunky-btn mt-6 bg-sky-500 px-8 text-white" onClick={onHome}>
             Back to Adventure Map
           </button>
