@@ -113,10 +113,15 @@ export function upsertDayProgress(
 ): StudentProgress {
   const prev = progress.days[key]
   const starDelta = day.starsEarned - (prev?.starsEarned ?? 0)
+  const merged: DayProgress = {
+    ...day,
+    attemptHistory: day.attemptHistory ?? prev?.attemptHistory ?? [],
+    usedQuestionIds: day.usedQuestionIds ?? prev?.usedQuestionIds ?? [],
+  }
   const next = touchStreak({
     ...progress,
     totalStars: Math.max(0, progress.totalStars + starDelta),
-    days: { ...progress.days, [key]: day },
+    days: { ...progress.days, [key]: merged },
   })
   return awardBadges(next)
 }

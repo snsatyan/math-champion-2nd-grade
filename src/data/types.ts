@@ -119,13 +119,45 @@ export interface MisconceptionProgress {
   cleared: boolean
 }
 
+export interface DayAnswerRecord {
+  correct: boolean
+  attempts: number
+  stars: number
+  tier: PointTier
+  choiceId?: Choice['id']
+}
+
+/** One finished (or replaced) run of a day — kept so restarts can review old Q&A. */
+export interface DayAttemptRecord {
+  round: number
+  completedAt: string
+  starsEarned: number
+  maxStars: number
+  scorePercent: number
+  questions: Array<{
+    id: string
+    prompt: string
+    choices: Choice[]
+    correctId: Choice['id']
+    explanation: string
+    hint: string
+    tier: PointTier
+    topic: string
+  }>
+  answers: Record<string, DayAnswerRecord>
+}
+
 export interface DayProgress {
   completed: boolean
   starsEarned: number
   maxStars: number
   accuracy: number
-  answers: Record<string, { correct: boolean; attempts: number; stars: number; tier: PointTier }>
+  answers: Record<string, DayAnswerRecord>
   completedAt?: string
+  /** Prior runs of this day (newest last). */
+  attemptHistory?: DayAttemptRecord[]
+  /** Base question ids already used across runs. */
+  usedQuestionIds?: string[]
 }
 
 export interface ExamProgress {
@@ -150,8 +182,10 @@ export interface DaySessionBookmark {
   attempts: number
   feedback: 'none' | 'hint' | 'correct' | 'solved'
   selected: string | null
-  results: Record<string, { correct: boolean; attempts: number; stars: number; tier: PointTier }>
+  results: Record<string, DayAnswerRecord>
   clinicId: string | null
+  retakeRound?: number
+  activeQuestionIds?: string[]
 }
 
 export interface ExamSessionBookmark {

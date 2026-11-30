@@ -1,6 +1,7 @@
 import confetti from 'canvas-confetti'
 import { RefreshCw, Star, Trophy } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { AttemptHistory } from '../components/AttemptHistory'
 import { ChoiceButtons } from '../components/ChoiceButtons'
 import { CoachCorner } from '../components/CoachCorner'
 import { Diagram } from '../components/Diagram'
@@ -9,8 +10,16 @@ import { Scratchpad } from '../components/Scratchpad'
 import { TopBar } from '../components/TopBar'
 import { useBookmark } from '../context/BookmarkContext'
 import { useProgress } from '../context/ProgressContext'
+import { findQuestionById } from '../data/curriculum'
 import { misconceptionForQuestion } from '../data/misconceptions'
-import type { DayLesson, DaySessionBookmark, Question } from '../data/types'
+import type {
+  DayAnswerRecord,
+  DayAttemptRecord,
+  DayLesson,
+  DayProgress,
+  DaySessionBookmark,
+  Question,
+} from '../data/types'
 import { playClick, playCorrect, playFanfare, playIncorrect } from '../lib/audio'
 import {
   buildRetakeQuestions,
@@ -34,22 +43,108 @@ interface Props {
   initialBookmark?: DaySessionBookmark
 }
 
+function snapshotQuestions(questions: Question[]): DayAttemptRecord['questions'] {
+  return questions.map((q) => ({
+    id: q.id,
+    prompt: q.prompt,
+    choices: q.choices,
+    correctId: q.correctId,
+    explanation: q.explanation,
+    hint: q.hint,
+    tier: q.tier,
+    topic: q.topic,
+  }))
+}
+
+function resolveQuestionsFromIds(ids: string[] | undefined, fallback: Question[]): Question[] {
+  if (!ids?.length) return fallback
+  const resolved = ids
+    .map((id) => {
+      const base = id.split('__r')[0]!
+      const found = findQuestionById(base) ?? findQuestionById(id)
+      if (!found) return null
+      return { ...found, id }
+    })
+    .filter(Boolean) as Question[]
+  return resolved.length === 5 ? resolved : fallback
+}
+
+/** Prefer saved attemptHistory; otherwise rebuild one run from legacy day answers. */
+function seedHistory(prior: DayProgress | undefined, lesson: DayLesson): DayAttemptRecord[] {
+  if (prior?.attemptHistory && prior.attemptHistory.length > 0) return prior.attemptHistory
+  if (!prior?.completed || !prior.answers || Object.keys(prior.answers).length === 0) return []
+  return [
+    {
+      round: 1,
+      completedAt: prior.completedAt ?? new Date().toISOString(),
+      starsEarned: prior.starsEarned,
+      maxStars: prior.maxStars,
+      scorePercent: scorePercent(prior.starsEarned, prior.maxStars),
+      questions: snapshotQuestions([...lesson.questions]),
+      answers: prior.answers,
+    },
+  ]
+}
+
 export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: Props) {
   const { progress, updateProgress, toggleMute } = useProgress()
   const { registerSnapshot } = useBookmark()
+  const key = dayKey(lesson.week, lesson.day)
+  const prior = progress.days[key]
+  const priorHistory = seedHistory(prior, lesson)
+  const isRestart = Boolean(prior?.completed) && !initialBookmark
+
+  const initialUsed =
+    prior?.usedQuestionIds?.length
+      ? prior.usedQuestionIds
+      : lesson.questions.map((q) => q.id.split('__r')[0]!)
+  const initialRound =
+    initialBookmark?.retakeRound ??
+    (isRestart ? Math.max(1, priorHistory.length) : 0)
+
   const [qIndex, setQIndex] = useState(initialBookmark?.qIndex ?? 0)
   const [attempts, setAttempts] = useState(initialBookmark?.attempts ?? 0)
   const [feedback, setFeedback] = useState(initialBookmark?.feedback ?? 'none')
   const [selected, setSelected] = useState<string | null>(initialBookmark?.selected ?? null)
-  const [results, setResults] = useState(
-    initialBookmark?.results ??
-      ({} as Record<string, { correct: boolean; attempts: number; stars: number; tier: 3 | 4 | 5 }>),
+  const [results, setResults] = useState<Record<string, DayAnswerRecord>>(
+    initialBookmark?.results ?? {},
   )
   const [clinicId, setClinicId] = useState<string | null>(initialBookmark?.clinicId ?? null)
-  const [activeQuestions, setActiveQuestions] = useState<Question[]>(() => [...lesson.questions])
-  const [retakeRound, setRetakeRound] = useState(0)
-  const [usedIds, setUsedIds] = useState<string[]>(() => lesson.questions.map((q) => q.id))
-  const [summaryAccuracy, setSummaryAccuracy] = useState(100)
+  const [retakeRound, setRetakeRound] = useState(initialRound)
+  const [usedIds, setUsedIds] = useState<string[]>(initialUsed)
+  const [history, setHistory] = useState<DayAttemptRecord[]>(priorHistory)
+  const [summaryAccuracy, setSummaryAccuracy] = useState(
+    priorHistory[priorHistory.length - 1]?.scorePercent ?? prior?.accuracy ?? 100,
+  )
+
+  const [activeQuestions, setActiveQuestions] = useState<Question[]>(() => {
+    if (initialBookmark?.activeQuestionIds) {
+      return resolveQuestionsFromIds(initialBookmark.activeQuestionIds, [...lesson.questions])
+    }
+    if (isRestart) {
+      return buildRetakeQuestions(lesson, initialUsed, initialRound)
+    }
+    return [...lesson.questions]
+  })
+
+  // Persist legacy history seed + mark current restart set as used so the next run differs.
+  useEffect(() => {
+    if (!isRestart || initialBookmark) return
+    const bases = activeQuestions.map((q) => q.id.split('__r')[0]!)
+    const nextUsed = [...new Set([...usedIds, ...bases])]
+    setUsedIds(nextUsed)
+    updateProgress((p) => {
+      const existing = p.days[key]
+      if (!existing) return p
+      return upsertDayProgress(p, key, {
+        ...existing,
+        attemptHistory: history,
+        usedQuestionIds: nextUsed,
+      })
+    })
+    // mount-only seed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     registerSnapshot(() => {
@@ -63,7 +158,7 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
               : `Question ${qIndex + 1}`
       return {
         savedAt: new Date().toISOString(),
-        label: `Week ${lesson.week} Day ${lesson.day} · ${stepLabel}${retakeRound ? ` · Retake ${retakeRound}` : ''}`,
+        label: `Week ${lesson.week} Day ${lesson.day} · ${stepLabel}${retakeRound ? ` · Run ${retakeRound + 1}` : ''}`,
         screen: { name: 'day', week: lesson.week, day: lesson.day, stage },
         day: {
           qIndex,
@@ -72,6 +167,8 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
           selected,
           results,
           clinicId,
+          retakeRound,
+          activeQuestionIds: activeQuestions.map((q) => q.id),
         },
       }
     })
@@ -88,6 +185,7 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
     results,
     clinicId,
     retakeRound,
+    activeQuestions,
   ])
 
   const question = activeQuestions[qIndex]!
@@ -101,20 +199,47 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
     return q.tier / 2
   }
 
-  const finishDay = (finalResults: typeof results) => {
+  const archiveCurrentRun = (finalResults: Record<string, DayAnswerRecord>): DayAttemptRecord => {
     const starsEarned = Object.values(finalResults).reduce((s, r) => s + r.stars, 0)
+    return {
+      round: (history[history.length - 1]?.round ?? 0) + 1,
+      completedAt: new Date().toISOString(),
+      starsEarned,
+      maxStars,
+      scorePercent: scorePercent(starsEarned, maxStars),
+      questions: snapshotQuestions(activeQuestions),
+      answers: finalResults,
+    }
+  }
+
+  const finishDay = (finalResults: Record<string, DayAnswerRecord>) => {
+    const runStars = Object.values(finalResults).reduce((s, r) => s + r.stars, 0)
     const correctCount = Object.values(finalResults).filter((r) => r.correct).length
     const accuracy = Math.round((correctCount / activeQuestions.length) * 100)
-    const pct = scorePercent(starsEarned, maxStars)
+    const pct = scorePercent(runStars, maxStars)
+    const archived = archiveCurrentRun(finalResults)
+    const nextHistory = [...history, archived]
+    const nextUsed = [
+      ...new Set([
+        ...usedIds,
+        ...activeQuestions.map((q) => q.id.split('__r')[0]!),
+      ]),
+    ]
+    const bestStars = Math.max(prior?.starsEarned ?? 0, runStars)
+    const bestAccuracy = Math.max(prior?.accuracy ?? 0, accuracy)
+    setHistory(nextHistory)
+    setUsedIds(nextUsed)
     setSummaryAccuracy(pct)
     updateProgress((p) => {
-      const withDay = upsertDayProgress(p, dayKey(lesson.week, lesson.day), {
+      const withDay = upsertDayProgress(p, key, {
         completed: true,
-        starsEarned,
+        starsEarned: bestStars,
         maxStars,
-        accuracy,
+        accuracy: bestAccuracy,
         answers: finalResults,
         completedAt: new Date().toISOString(),
+        attemptHistory: nextHistory,
+        usedQuestionIds: nextUsed,
       })
       return clearCheckpoint(withDay)
     })
@@ -123,11 +248,17 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
     onStage('summary')
   }
 
-  const startRetake = () => {
+  const startNewQuestionSet = (fromSummaryRetake: boolean) => {
     playClick()
+    // If abandoning an in-progress run mid-day restart already archived on finish;
+    // for summary retake, current results already archived in finishDay.
     const nextRound = retakeRound + 1
-    const fresh = buildRetakeQuestions(lesson, usedIds, nextRound)
-    setUsedIds((prev) => [...prev, ...fresh.map((q) => q.id.split('__r')[0]!)])
+    const exclude = [
+      ...usedIds,
+      ...activeQuestions.map((q) => q.id.split('__r')[0]!),
+    ]
+    const fresh = buildRetakeQuestions(lesson, exclude, nextRound)
+    setUsedIds((prev) => [...new Set([...prev, ...exclude, ...fresh.map((q) => q.id.split('__r')[0]!)])])
     setActiveQuestions(fresh)
     setRetakeRound(nextRound)
     setQIndex(0)
@@ -136,7 +267,7 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
     setSelected(null)
     setResults({})
     setClinicId(null)
-    onStage('practice')
+    onStage(fromSummaryRetake ? 'practice' : 'coach')
   }
 
   const handleAnswer = (choiceId: Question['correctId']) => {
@@ -146,7 +277,13 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
 
     if (choiceId === question.correctId) {
       const stars = awardStars(question, nextAttempts)
-      const entry = { correct: true, attempts: nextAttempts, stars, tier: question.tier }
+      const entry: DayAnswerRecord = {
+        correct: true,
+        attempts: nextAttempts,
+        stars,
+        tier: question.tier,
+        choiceId,
+      }
       const nextResults = { ...results, [question.id]: entry }
       setResults(nextResults)
       setAttempts(nextAttempts)
@@ -163,7 +300,13 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
       return
     }
 
-    const entry = { correct: false, attempts: 2, stars: 0, tier: question.tier }
+    const entry: DayAnswerRecord = {
+      correct: false,
+      attempts: 2,
+      stars: 0,
+      tier: question.tier,
+      choiceId,
+    }
     const nextResults = { ...results, [question.id]: entry }
     setResults(nextResults)
     setAttempts(2)
@@ -226,7 +369,7 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
         title={
           clinicId
             ? 'Confusion Clinic'
-            : `Week ${lesson.week} · Day ${lesson.day}${retakeRound ? ` · Retake ${retakeRound}` : ''}`
+            : `Week ${lesson.week} · Day ${lesson.day}${retakeRound ? ` · Run ${retakeRound + 1}` : ''}`
         }
         muted={progress.muted}
         onToggleMute={toggleMute}
@@ -251,15 +394,28 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
         />
       ) : null}
 
+      {!clinicId && history.length > 0 && stage !== 'summary' ? (
+        <div className="mb-4">
+          <AttemptHistory attempts={history} />
+        </div>
+      ) : null}
+
       {!clinicId && stage === 'coach' ? (
-        <CoachCorner lesson={lesson} onStartPractice={() => onStage('practice')} />
+        <>
+          {retakeRound > 0 || isRestart ? (
+            <div className="mb-4 rounded-3xl bg-sky-100 px-4 py-3 text-base font-extrabold text-sky-900">
+              New question set for this concept! Previous Q&A stays in “Previous Q&A” above.
+            </div>
+          ) : null}
+          <CoachCorner lesson={lesson} onStartPractice={() => onStage('practice')} />
+        </>
       ) : null}
 
       {!clinicId && stage === 'practice' ? (
         <div className="animate-pop space-y-4">
           {retakeRound > 0 ? (
             <div className="rounded-3xl bg-amber-100 px-4 py-3 text-base font-extrabold text-amber-900">
-              Retake #{retakeRound}: new questions on the same concept — aim for {RETAKE_THRESHOLD}%+!
+              Run #{retakeRound + 1}: brand-new questions — same concept. Aim for {RETAKE_THRESHOLD}%+!
             </div>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
@@ -333,9 +489,6 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
                 Misconception: <span className="underline">{misconceptionForQuestion(question).title}</span>
               </p>
               <p className="mt-2 text-base font-bold text-slate-800">{question.explanation}</p>
-              <p className="mt-2 text-sm font-bold text-violet-800">
-                Confusion Clinic will reteach this trick, then drill until you get {2} correct in a row.
-              </p>
               <button type="button" className="chunky-btn mt-3 bg-violet-500 px-5 text-white" onClick={enterClinic}>
                 Open Confusion Clinic
               </button>
@@ -345,39 +498,52 @@ export function DaySession({ lesson, stage, onStage, onHome, initialBookmark }: 
       ) : null}
 
       {!clinicId && stage === 'summary' ? (
-        <div className="animate-pop card-panel p-6 text-center">
-          <Trophy className="mx-auto h-16 w-16 text-amber-500" />
-          <h2 className="mt-3 text-3xl font-black text-slate-800">
-            {needsRetake ? 'Almost there!' : 'Day Complete!'}
-          </h2>
-          <p className="mt-2 text-lg font-bold text-slate-600">{lesson.title}</p>
-          <p className="mt-4 text-4xl font-black text-amber-500">
-            {Math.round(starsEarned)} / {maxStars} ★
-          </p>
-          <p className="mt-2 text-xl font-extrabold text-slate-700">Score {summaryAccuracy}%</p>
+        <div className="animate-pop space-y-4">
+          <div className="card-panel p-6 text-center">
+            <Trophy className="mx-auto h-16 w-16 text-amber-500" />
+            <h2 className="mt-3 text-3xl font-black text-slate-800">
+              {needsRetake ? 'Almost there!' : 'Day Complete!'}
+            </h2>
+            <p className="mt-2 text-lg font-bold text-slate-600">{lesson.title}</p>
+            <p className="mt-4 text-4xl font-black text-amber-500">
+              {Math.round(starsEarned)} / {maxStars} ★
+            </p>
+            <p className="mt-2 text-xl font-extrabold text-slate-700">Score {summaryAccuracy}%</p>
 
-          {needsRetake ? (
-            <div className="mt-4 rounded-3xl bg-amber-50 p-4 text-left">
-              <p className="text-base font-extrabold text-amber-900">
-                Champions aim for {RETAKE_THRESHOLD}%+. Let&apos;s try this concept again with a brand-new
-                set of questions.
-              </p>
-              <button
-                type="button"
-                className="chunky-btn mt-4 inline-flex w-full items-center justify-center gap-2 bg-amber-500 px-5 text-white"
-                onClick={startRetake}
-              >
-                <RefreshCw className="h-5 w-5" />
-                Retake with New Questions
-              </button>
-            </div>
-          ) : (
-            <p className="mt-3 font-bold text-emerald-700">Great mastery on this concept!</p>
-          )}
+            {needsRetake ? (
+              <div className="mt-4 rounded-3xl bg-amber-50 p-4 text-left">
+                <p className="text-base font-extrabold text-amber-900">
+                  Champions aim for {RETAKE_THRESHOLD}%+. Retake with a brand-new set — your previous
+                  Q&A stays saved below.
+                </p>
+                <button
+                  type="button"
+                  className="chunky-btn mt-4 inline-flex w-full items-center justify-center gap-2 bg-amber-500 px-5 text-white"
+                  onClick={() => startNewQuestionSet(true)}
+                >
+                  <RefreshCw className="h-5 w-5" />
+                  Retake with New Questions
+                </button>
+              </div>
+            ) : (
+              <p className="mt-3 font-bold text-emerald-700">Great mastery on this concept!</p>
+            )}
 
-          <button type="button" className="chunky-btn mt-6 bg-sky-500 px-8 text-white" onClick={onHome}>
-            Back to Adventure Map
-          </button>
+            <button
+              type="button"
+              className="chunky-btn mt-4 inline-flex w-full items-center justify-center gap-2 bg-violet-500 px-5 text-white"
+              onClick={() => startNewQuestionSet(false)}
+            >
+              <RefreshCw className="h-5 w-5" />
+              Restart Day with New Questions
+            </button>
+
+            <button type="button" className="chunky-btn mt-4 bg-sky-500 px-8 text-white" onClick={onHome}>
+              Back to Adventure Map
+            </button>
+          </div>
+
+          <AttemptHistory attempts={history} />
         </div>
       ) : null}
     </div>
